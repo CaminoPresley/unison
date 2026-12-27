@@ -136,9 +136,9 @@ final class Phone extends Bt {
     private static double ping(BluetoothDevice d, int limit) {
         BluetoothSocket b = socket(d, 0x1001);
         if (b == null) return -1;
-        double start = Ws.now();
         double[] took = {-1};
         Thread t = Server.thread("ping", () -> {
+            double start = Ws.now();
             try {
                 b.connect();
             } catch (IOException | RuntimeException e) {

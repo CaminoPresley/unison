@@ -652,10 +652,10 @@ public final class Session extends Service {
         joining = true;
         failed = false;
         if (own != null) own.close();
+        String one = solo;
         // Calling a speaker that is off holds up the music of the others.
         own = new Own(this, radio(this), Collections.singleton(solo), paired, bt == null ? 45000 : 30000, false, this::ours, keeper -> {
             boolean ok = keeper.answers.containsValue(true);
-            if (bt == null) keeper.close();
             joining = false;
             failed = !ok;
             Log.add("Android's speaker: " + ok);
@@ -663,8 +663,10 @@ public final class Session extends Service {
             // Music apps may pause when Bluetooth goes off or comes on.
             main.postDelayed(() -> {
                 if (own != keeper) return;
-                if (resume && !hearing() && (ok || bt != null) && plays()) play();
+                boolean there = bt != null || keeper.state(one) == BluetoothProfile.STATE_CONNECTED;
+                if (resume && !hearing() && there && plays()) play();
                 resume = false;
+                if (bt == null) keeper.close();
             }, 3000);
         });
         changed();
