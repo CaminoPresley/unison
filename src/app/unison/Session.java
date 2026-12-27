@@ -47,6 +47,10 @@ public final class Session extends Service {
     boolean blocked;
     private static final int BATCH = 24;
     private boolean finding;
+    /** Until when the phone's own speaker stays quiet, because Android is only changing speakers, and whether it is its turn after that. */
+    private double calm;
+    private boolean owed;
+    private final Runnable turn = this::outputs;
     private double findAt, findWait;
     /** Whether Bluetooth went off for Unison, so that the start screen can offer to turn it on again. */
     static boolean dark;
@@ -64,6 +68,10 @@ public final class Session extends Service {
     /** That speaker, and the same while Bluetooth is not on yet. */
     private String solo, next;
     volatile Own own;
+    /** Brings back the speakers that Android was connected to before, or null. It outlasts the session too. */
+    private static Own home;
+    /** Those that were still missing then. */
+    private final Set<String> before = new HashSet<>();
     /** Why it did not start, for the user, or null. */
     String hint;
     /** The paired speakers, noted before Bluetooth goes off and they can no longer be listed. */
@@ -338,6 +346,11 @@ public final class Session extends Service {
         boolean music = resume || hearing() || replays != null;
         main.removeCallbacks(replays);
         replays = null;
+        if (home != null) {
+            before.addAll(home.had);
+            home.close();
+            home = null;
+        }
         if (bt instanceof Phone) normal();
         else cancel();
         resume = music;
@@ -440,6 +453,8 @@ public final class Session extends Service {
                 });
             });
         });
+        own.had.addAll(before);
+        before.clear();
     }
 
     /** The speakers that answered so far, for the user, or nothing. */
@@ -452,12 +467,17 @@ public final class Session extends Service {
     /** Forgets whatever was about to happen. */
     void cancel() {
         boolean looked = greeting && own != null;
-        if (looked) own.restore();
+        boolean later = looked && own.restore(k -> {
+            k.close();
+            if (home == k) home = null;
+        });
+        if (looked) calm = Ws.now() + 3000;
         boolean paused = looked && resume && own.cut, alone = looked && own.alone();
         greeting = mixing = offered = joining = failed = again = resume = guess = false;
         asking = 0;
         solo = next = hint = null;
-        if (own != null) own.close();
+        if (later) home = own;
+        else if (own != null) own.close();
         own = null;
         if (held) Phone.awake(radio(this), false);
         held = false;
@@ -545,10 +565,13 @@ public final class Session extends Service {
     private void learn() {
         Set<String> plain = kept("needs"), played = kept("played");
         Bt.Sink one = null;
+        int playing = 0;
+        for (Bt.Sink s : bt.sinks) if (s.state == Bt.State.READY) playing++;
         for (Bt.Sink s : bt.sinks) {
             String address = Bt.hex(s.address);
-            if (s.state == Bt.State.OFF && s.problem != null && !s.absent && !s.picky && silent.contains(address)) {
-                // It failed in another way, but most likely for the same reason. The second time was a full try.
+            boolean unknown = silent.contains(address) || Bt.bose(address + " - " + s.name) && !played.contains(address);
+            if (s.state == Bt.State.OFF && s.problem != null && !s.absent && !s.picky && unknown && playing < Bt.MAX) {
+                // It failed in another way, but Android may still manage. If it was not trusted, that was only a short try.
                 s.hasty = !s.trusted;
                 s.picky = s.trusted = true;
                 s.problem = Phone.PICKY;
@@ -659,6 +682,11 @@ public final class Session extends Service {
             joining = false;
             failed = !ok;
             Log.add("Android's speaker: " + ok);
+            if (ok && silent.contains(one)) {
+                // Next time there is no need to try without Android first.
+                Set<String> needs = kept("needs");
+                if (needs.add(one)) getSharedPreferences("unison", MODE_PRIVATE).edit().putStringSet("needs", needs).apply();
+            }
             changed();
             // Music apps may pause when Bluetooth goes off or comes on.
             main.postDelayed(() -> {
@@ -706,6 +734,10 @@ public final class Session extends Service {
     private void replay(boolean anywhere) {
         Bt b = bt;
         replays = () -> {
+            if (home != null && !plays()) {
+                main.postDelayed(replays, 1000);
+                return;
+            }
             replays = null;
             if ((now == this || now == null) && bt == b && !hearing() && (anywhere || plays())) play();
         };
@@ -982,7 +1014,17 @@ public final class Session extends Service {
         boolean any = false;
         for (Local l : locals.values()) any |= l.on;
         // Fall back when a speaker disconnects, but respect all outputs being switched off by hand.
-        if (!any && lost && locals.containsKey(best)) locals.get(best).on = true;
+        lost |= owed;
+        owed = false;
+        if (!any && lost && locals.containsKey(best)) {
+            if (rank == 0 && (greeting || Ws.now() < calm)) {
+                owed = true;
+                main.removeCallbacks(turn);
+                main.postDelayed(turn, 1000);
+            } else {
+                locals.get(best).on = true;
+            }
+        }
         List<Player> active = new ArrayList<>();
         for (Local l : locals.values()) {
             // One that could not be started again goes on in silence.
