@@ -89,7 +89,8 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
             return;
         }
         music = last = p;
-        if (once && tried.isEmpty()) for (String address : all) if (state(address) == BluetoothProfile.STATE_CONNECTED) had.add(address);
+        // Unless it goes on from a search that was given up just now, whose speakers may still be connected.
+        if (once && tried.isEmpty() && had.isEmpty()) for (String address : all) if (state(address) == BluetoothProfile.STATE_CONNECTED) had.add(address);
         were.addAll(had);
         keep();
     }

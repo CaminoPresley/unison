@@ -70,8 +70,6 @@ public final class Session extends Service {
     volatile Own own;
     /** Brings back the speakers that Android was connected to before, or null. It outlasts the session too. */
     private static Own home;
-    /** Those that were still missing then. */
-    private final Set<String> before = new HashSet<>();
     /** Why it did not start, for the user, or null. */
     String hint;
     /** The paired speakers, noted before Bluetooth goes off and they can no longer be listed. */
@@ -348,10 +346,6 @@ public final class Session extends Service {
         boolean music = resume || hearing() || replays != null;
         main.removeCallbacks(replays);
         replays = null;
-        if (home != null) {
-            before.addAll(home.stop());
-            home = null;
-        }
         if (bt instanceof Phone) normal();
         else cancel();
         resume = music;
@@ -407,6 +401,8 @@ public final class Session extends Service {
             all.add(line.split(" ")[0]);
             if (Bt.bose(line)) bose.add(line.split(" ")[0]);
         }
+        Set<String> before = home == null ? Collections.emptySet() : home.stop();
+        home = null;
         // Android comes back to the one it connected to last.
         all.sort(Comparator.comparing(known::contains));
         own = new Own(this, radio, all, paired, all.size() * 6000 + 3000, true, this::ours, probe -> {
@@ -456,7 +452,6 @@ public final class Session extends Service {
         });
         own.had.addAll(before);
         own.cut |= !before.isEmpty();
-        before.clear();
     }
 
     /** The speakers that answered so far, for the user, or nothing. */
@@ -738,7 +733,8 @@ public final class Session extends Service {
     private void replay(boolean anywhere) {
         Bt b = bt;
         replays = () -> {
-            if ((home != null || Ws.now() < grace) && !plays()) {
+            // Another speaker may be back sooner, but the music was not there.
+            if (home != null || Ws.now() < grace && !plays()) {
                 main.postDelayed(replays, 1000);
                 return;
             }
