@@ -125,7 +125,7 @@ final class Phone extends Bt {
         // Without a link Android has to make one first, and does not stay silent then.
         if (took > 300) took = ping(d, 2500);
         Log.add(d.getName() + " refuses after " + Math.round(took));
-        return took < 0;
+        return took < FAST;
     }
 
     private static BluetoothSocket socket(BluetoothDevice d, int psm) {
