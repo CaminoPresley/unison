@@ -86,6 +86,8 @@ public final class Session extends Service {
     private boolean resume;
     /** What {@link #replay} is about to do, or null. It outlasts this session. */
     private Runnable replays;
+    /** Until when it waits for a speaker that is back to show up as an output. */
+    private double grace;
     /** Whether Android keeps the radio awake for Unison, and no {@link Phone} is there yet to end that. */
     private boolean held;
     /** How many still have to let go of the radio, and whether to start when they have. */
@@ -347,8 +349,7 @@ public final class Session extends Service {
         main.removeCallbacks(replays);
         replays = null;
         if (home != null) {
-            before.addAll(home.had);
-            home.close();
+            before.addAll(home.stop());
             home = null;
         }
         if (bt instanceof Phone) normal();
@@ -454,6 +455,7 @@ public final class Session extends Service {
             });
         });
         own.had.addAll(before);
+        own.cut |= !before.isEmpty();
         before.clear();
     }
 
@@ -469,7 +471,9 @@ public final class Session extends Service {
         boolean looked = greeting && own != null;
         boolean later = looked && own.restore(k -> {
             k.close();
-            if (home == k) home = null;
+            if (home != k) return;
+            home = null;
+            grace = Ws.now() + 5000;
         });
         if (looked) calm = Ws.now() + 3000;
         boolean paused = looked && resume && own.cut, alone = looked && own.alone();
@@ -734,7 +738,7 @@ public final class Session extends Service {
     private void replay(boolean anywhere) {
         Bt b = bt;
         replays = () -> {
-            if (home != null && !plays()) {
+            if ((home != null || Ws.now() < grace) && !plays()) {
                 main.postDelayed(replays, 1000);
                 return;
             }

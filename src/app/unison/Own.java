@@ -20,9 +20,10 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
     private int times;
     /** Since when Android has been trying to connect to it, or 0. */
     private double since;
-    /** How long that may take, and when to look again at the earliest. */
-    private int patience = 10000;
+    /** When to look again at the earliest. */
     private double wait;
+    /** Whether this only brings back what was connected before. */
+    private boolean returning;
     /** Whether each is connected or there, without those that Android would not ask. */
     final Map<String, Boolean> answers = new HashMap<>();
     private boolean once;
@@ -101,6 +102,7 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
 
     private void refuse() {
         refused = true;
+        if (returning) return;
         // There is no point in waiting before the others play, but someone may do it by hand after that.
         end = once ? 0 : Ws.now() + 180000;
     }
@@ -174,7 +176,7 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
             Object answer = refused ? null : ask("connect", device);
             if (answer == null && !refused) refuse();
             if (once && Boolean.FALSE.equals(answer)) settle(address, null);
-        } else if (!once && !refused && since > 0 && now - since > patience) {
+        } else if (!once && !refused && since > 0 && now - since > (returning ? 6000 : 10000)) {
             // Android can lose a request while it is busy with another speaker, and would wait 30 seconds for nothing.
             since = 0;
             ask("disconnect", device);
@@ -228,9 +230,16 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
         asked = Ws.now();
         wait = asked + 2000; // Before that it may only be about to let go
         since = 0;
-        patience = 6000; // No music suffers from another call
+        returning = true;
         end = asked + 40000;
         return true;
+    }
+
+    /** Has Android give up those that are not back yet, so that a request that got lost is not in the way later. */
+    Set<String> stop() {
+        for (String address : had) if (state(address) == BluetoothProfile.STATE_CONNECTING) leave(address);
+        close();
+        return had;
     }
 
     /** Whether the music came from the phone itself at the start. */
