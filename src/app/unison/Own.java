@@ -114,8 +114,8 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
         if (music != null && radio.isEnabled()) for (String address : were) cut |= state(address) == BluetoothProfile.STATE_DISCONNECTED;
         if (!done) {
             if (music != null && !left.isEmpty() && Ws.now() > wait && (calls != null || Ws.now() > hold)) look(left.get(0));
-            // Whoever is connected already is there, even if this phone does not let apps connect anyone.
-            if (once && refused) for (String address : new ArrayList<>(left)) if (state(address) == BluetoothProfile.STATE_CONNECTED) settle(address, true);
+            // Whoever is connected already is there, even if this phone does not let apps connect anyone, or another is missing.
+            if (once && refused || returning && Ws.now() > wait) for (String address : new ArrayList<>(left)) if (state(address) == BluetoothProfile.STATE_CONNECTED) settle(address, true);
             if (left.isEmpty() || Ws.now() > end) {
                 // Those that Android was not asked for by now may well be there.
                 if (asked > 0 && !refused) settle(left.get(0), once && (seen || Ws.now() - asked < 4000) ? null : false);
