@@ -73,7 +73,7 @@ service and keeps the radio running. Unison holds that state with `enableBLE()` 
   `BluetoothA2dp.connect()`). Channels that are open survive that. Android keeps what the speakers
   answer to itself from then on, so nothing can be stopped, started, connected or woken up, only played to.
 - With two or more Bose devices paired, Unison leaves all others out. It knows them by name or by the start of their
-  address, and gives each a full try before it leaves one to Android, whatever the question below says.
+  address, and tries each itself before it leaves one to Android, even if the question below gets no answer.
 - So Unison first looks around with Bluetooth still on. It has Android connect every paired speaker, one after the other.
   One that is switched off takes the radio five seconds, which would be missing once others play, so it is left out.
   Then it asks each speaker for a channel that does not exist (PSM 0x1001). One that lists Enhanced Retransmission Mode

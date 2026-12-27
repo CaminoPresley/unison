@@ -88,7 +88,7 @@ final class Phone extends Bt {
         for (BluetoothDevice d : radio.getBondedDevices()) {
             // 110b is what every device that plays music calls that service.
             if (!Arrays.toString(d.getUuids()).contains("0000110b-")) continue;
-            b.append(d.getAddress().replace(":", "").toLowerCase(Locale.ROOT)).append(" - ").append(d.getName()).append('\n');
+            b.append(d.getAddress().replace(":", "").toLowerCase(Locale.ROOT)).append(" - ").append(String.valueOf(d.getName()).replace('\n', ' ')).append('\n');
         }
         return b.toString();
     }

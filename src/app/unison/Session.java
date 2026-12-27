@@ -68,6 +68,10 @@ public final class Session extends Service {
     String hint;
     /** The paired speakers, noted before Bluetooth goes off and they can no longer be listed. */
     private String speakers;
+    /** The addresses of all paired ones, also those that Unison leaves alone. */
+    private final Set<String> paired = new HashSet<>();
+    /** Those that did not say that they know more than the plain mode, until they play or fail. */
+    private final Set<String> silent = new HashSet<>();
     /** Whether it is not certain that only Android can play to {@link #solo}. */
     private boolean guess;
     /** Whether to press play once a speaker is there, because the music app was playing. */
@@ -346,15 +350,18 @@ public final class Session extends Service {
 
     private void ready() {
         BluetoothAdapter radio = radio(this);
-        String paired = radio.isEnabled() ? Phone.paired(radio) : "";
-        speakers = Bt.choose(paired);
+        String every = radio.isEnabled() ? Phone.paired(radio) : "";
+        speakers = Bt.choose(every);
         if (speakers.isEmpty()) {
             cancel();
             say("Pair your speakers in the Bluetooth settings first.");
             return;
         }
         Boolean awake = Phone.awake(radio, true);
-        Log.add("Several speakers: " + paired.split("\n").length + " paired, uses " + speakers.split("\n").length + ", awake: " + awake);
+        paired.clear();
+        silent.clear();
+        for (String line : every.split("\n")) paired.add(line.split(" ")[0]);
+        Log.add("Several speakers: " + paired.size() + " paired, uses " + speakers.split("\n").length + ", awake: " + awake);
         if (awake == null) {
             unable();
         } else if (!awake) {
@@ -388,7 +395,7 @@ public final class Session extends Service {
         }
         // Android comes back to the one it connected to last.
         all.sort(Comparator.comparing(known::contains));
-        own = new Own(this, radio, all, all.size() * 6000 + 3000, true, this::ours, probe -> {
+        own = new Own(this, radio, all, paired, all.size() * 6000 + 3000, true, this::ours, probe -> {
             Map<String, Boolean> there = probe.answers;
             List<String> maybe = new ArrayList<>(all);
             maybe.removeIf(address -> Boolean.FALSE.equals(there.get(address)));
@@ -400,10 +407,19 @@ public final class Session extends Service {
             }
             Server.thread("kinds", () -> {
                 Map<String, Integer> plain = new HashMap<>();
+                Set<String> mute = new HashSet<>();
                 for (String address : maybe) {
                     if (own != probe) return;
                     int likely = known.contains(address) ? 1 : 0;
-                    if (there.containsKey(address) && !played.contains(address) && Phone.plain(Own.device(radio, address)) && !bose.contains(address)) likely += 2;
+                    if (there.containsKey(address) && !played.contains(address)) {
+                        if (Phone.plain(Own.device(radio, address))) {
+                            mute.add(address);
+                            // A Bose gets a short try all the same, unless one failed before.
+                            if (likely > 0 || !bose.contains(address)) likely += 2;
+                        } else if (bose.contains(address)) {
+                            likely = 0; // Whatever went wrong before
+                        }
+                    }
                     if (likely > 0) plain.put(address, likely);
                 }
                 main.post(() -> {
@@ -413,6 +429,7 @@ public final class Session extends Service {
                         return;
                     }
                     if (!plain.isEmpty()) solo = Collections.max(plain.keySet(), Comparator.comparing(plain::get));
+                    silent.addAll(mute);
                     guess = solo != null && plain.get(solo) < 3;
                     // The one that Android played to last is also the one it comes back to by itself, so leave the others.
                     for (String address : maybe) if (solo != null && !address.equals(solo)) probe.leave(address);
@@ -481,8 +498,8 @@ public final class Session extends Service {
             s.picky = address.equals(solo);
             s.absent = own != null && Boolean.FALSE.equals(own.answers.get(address));
             s.problem = s.picky ? Phone.PICKY : s.absent ? Phone.ABSENT : null;
-            // Bose ones always get a full try before Android has to help.
-            s.trusted = played.contains(address) || Bt.bose(address + " - " + s.name);
+            // A Bose that said it knows more than the plain mode gets a full try before Android has to help.
+            s.trusted = played.contains(address) || Bt.bose(address + " - " + s.name) && !silent.contains(address);
         }
         bt.pressed = this::pressed;
         if (back == null) {
@@ -528,8 +545,14 @@ public final class Session extends Service {
         Bt.Sink one = null;
         for (Bt.Sink s : bt.sinks) {
             String address = Bt.hex(s.address);
+            if (s.state == Bt.State.OFF && s.problem != null && !s.absent && !s.picky && silent.remove(address)) {
+                // It failed in another way, but most likely for the same reason. Only once, or it would never end.
+                s.picky = s.hasty = s.trusted = true;
+                s.problem = Phone.PICKY;
+            }
             if (s.picky && !s.hasty && !(guess && address.equals(solo))) plain.add(address);
             if (s.picky) played.remove(address);
+            if (s.state == Bt.State.READY) silent.remove(address);
             if (s.state == Bt.State.READY) plain.remove(address);
             if (s.state == Bt.State.READY) played.add(address);
             // Rather the one that is known to be there.
@@ -627,7 +650,7 @@ public final class Session extends Service {
         failed = false;
         if (own != null) own.close();
         // Calling a speaker that is off holds up the music of the others.
-        own = new Own(this, radio(this), Collections.singleton(solo), bt == null ? 45000 : 30000, false, this::ours, keeper -> {
+        own = new Own(this, radio(this), Collections.singleton(solo), paired, bt == null ? 45000 : 30000, false, this::ours, keeper -> {
             boolean ok = keeper.answers.containsValue(true);
             if (bt == null) keeper.close();
             joining = false;

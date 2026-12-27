@@ -13,6 +13,7 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
     private final Consumer<Own> then;
     /** The speakers it is still about. Android only looks for the first, because some phones allow just one at a time. */
     private final List<String> left;
+    /** Every paired one, because Android may let go of others for these. */
     private final Collection<String> all;
     /** When it was asked for that one last, and how often. */
     private double asked;
@@ -48,17 +49,18 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
     boolean refused;
 
     /**
+     * @param all  every paired speaker
      * @param once whether to find out who is there, so that not answering is an answer too, instead of trying until
      *             the time is up
      * @param then runs once the {@link #answers} are there, and has to close this when it is no longer needed
      */
-    Own(Context c, BluetoothAdapter radio, Collection<String> speakers, int limit, boolean once, Supplier<List<String>> others, Consumer<Own> then) {
+    Own(Context c, BluetoothAdapter radio, Collection<String> speakers, Collection<String> all, int limit, boolean once, Supplier<List<String>> others, Consumer<Own> then) {
         this.radio = radio;
         this.then = then;
         this.once = once;
         this.others = others;
-        all = speakers;
-        left = new ArrayList<>(all);
+        this.all = all;
+        left = new ArrayList<>(speakers);
         end = Ws.now() + limit;
         if (!radio.getProfileProxy(c.getApplicationContext(), this, BluetoothProfile.A2DP)) refuse();
         if (radio.getProfileProxy(c.getApplicationContext(), this, BluetoothProfile.HEADSET)) hold = Ws.now() + 3000;
@@ -82,7 +84,7 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
             return;
         }
         music = last = p;
-        if (once && tried.isEmpty()) for (String address : left) if (state(address) == BluetoothProfile.STATE_CONNECTED) had.add(address);
+        if (once && tried.isEmpty()) for (String address : all) if (state(address) == BluetoothProfile.STATE_CONNECTED) had.add(address);
         were.addAll(had);
         keep();
     }
