@@ -346,6 +346,7 @@ public final class Session extends Service {
         boolean music = resume || hearing() || replays != null;
         main.removeCallbacks(replays);
         replays = null;
+        resume = false;
         if (bt instanceof Phone) normal();
         else cancel();
         resume = music;
@@ -469,9 +470,14 @@ public final class Session extends Service {
             if (home != k) return;
             home = null;
             grace = Ws.now() + 5000;
+            if (k.answers.containsValue(true)) return;
+            // The music was on a speaker that is gone, so do not start it on another.
+            main.removeCallbacks(replays);
+            replays = null;
         });
         if (looked) calm = Ws.now() + 3000;
-        boolean paused = looked && resume && own.cut, alone = looked && own.alone();
+        // Without a search, one that was given up before may still be bringing its speaker back.
+        boolean paused = resume && (looked ? own.cut : home != null), alone = looked && own.alone();
         greeting = mixing = offered = joining = failed = again = resume = guess = false;
         asking = 0;
         solo = next = hint = null;

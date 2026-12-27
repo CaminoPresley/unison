@@ -226,6 +226,7 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
         this.then = then;
         others = Collections::emptyList;
         once = done = false;
+        answers.clear();
         left.clear();
         left.addAll(had);
         asked = Ws.now();
