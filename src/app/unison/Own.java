@@ -174,7 +174,7 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
             asked = now;
             times++;
             // One from the search may have taken the only place meanwhile.
-            if (returning) for (String other : tried) if (!had.contains(other) && on(music, other)) leave(other);
+            if (returning && !refused && now <= end) for (String other : tried) if (!had.contains(other) && on(music, other)) leave(other);
             tried.add(address);
             Object answer = refused ? null : ask("connect", device);
             if (answer == null && !refused) refuse();
