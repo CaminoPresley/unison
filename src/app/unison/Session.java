@@ -663,7 +663,7 @@ public final class Session extends Service {
             // Music apps may pause when Bluetooth goes off or comes on.
             main.postDelayed(() -> {
                 if (own != keeper) return;
-                if (resume && !hearing() && plays()) play();
+                if (resume && !hearing() && (ok || bt != null) && plays()) play();
                 resume = false;
             }, 3000);
         });
@@ -673,9 +673,9 @@ public final class Session extends Service {
     /** The speakers that Unison plays to or leaves alone, so that Android has to stay away from them. */
     private List<String> ours() {
         List<String> all = new ArrayList<>();
-        if (bt == null) return all;
+        if (greeting) return all; // They may have to come back
         for (String address : paired) if (!speakers.contains(address)) all.add(address);
-        for (Bt.Sink s : bt.sinks) if (s.state == Bt.State.READY) all.add(Bt.hex(s.address));
+        if (bt != null) for (Bt.Sink s : bt.sinks) if (s.state == Bt.State.READY) all.add(Bt.hex(s.address));
         return all;
     }
 

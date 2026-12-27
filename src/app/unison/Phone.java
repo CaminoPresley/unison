@@ -135,7 +135,7 @@ final class Phone extends Bt {
     /** How long a speaker takes to refuse a channel that no speaker has, or -1 if nothing comes back in time. */
     private static double ping(BluetoothDevice d, int limit) {
         BluetoothSocket b = socket(d, 0x1001);
-        if (b == null) return 0;
+        if (b == null) return -1;
         double start = Ws.now();
         double[] took = {-1};
         Thread t = Server.thread("ping", () -> {
