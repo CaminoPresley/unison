@@ -70,7 +70,7 @@ public final class Session extends Service {
     private String speakers;
     /** The addresses of all paired ones, also those that Unison leaves alone. */
     private final Set<String> paired = new HashSet<>();
-    /** Those that did not say that they know more than the plain mode, until they play or fail. */
+    /** Those of which it is not clear that they know more than the plain mode, until they play. */
     private final Set<String> silent = new HashSet<>();
     /** Whether it is not certain that only Android can play to {@link #solo}. */
     private boolean guess;
@@ -411,8 +411,10 @@ public final class Session extends Service {
                 for (String address : maybe) {
                     if (own != probe) return;
                     int likely = known.contains(address) ? 1 : 0;
-                    if (there.containsKey(address) && !played.contains(address)) {
-                        if (Phone.plain(Own.device(radio, address))) {
+                    if (!played.contains(address)) {
+                        if (!there.containsKey(address)) {
+                            mute.add(address);
+                        } else if (Phone.plain(Own.device(radio, address))) {
                             mute.add(address);
                             // A Bose gets a short try all the same, unless one failed before.
                             if (likely > 0 || !bose.contains(address)) likely += 2;
@@ -545,9 +547,10 @@ public final class Session extends Service {
         Bt.Sink one = null;
         for (Bt.Sink s : bt.sinks) {
             String address = Bt.hex(s.address);
-            if (s.state == Bt.State.OFF && s.problem != null && !s.absent && !s.picky && silent.remove(address)) {
-                // It failed in another way, but most likely for the same reason. Only once, or it would never end.
-                s.picky = s.hasty = s.trusted = true;
+            if (s.state == Bt.State.OFF && s.problem != null && !s.absent && !s.picky && silent.contains(address)) {
+                // It failed in another way, but most likely for the same reason. The second time was a full try.
+                s.hasty = !s.trusted;
+                s.picky = s.trusted = true;
                 s.problem = Phone.PICKY;
             }
             if (s.picky && !s.hasty && !(guess && address.equals(solo))) plain.add(address);
@@ -667,10 +670,12 @@ public final class Session extends Service {
         changed();
     }
 
-    /** The speakers that Unison plays to, so that Android has to stay away from them. */
+    /** The speakers that Unison plays to or leaves alone, so that Android has to stay away from them. */
     private List<String> ours() {
         List<String> all = new ArrayList<>();
-        if (bt != null) for (Bt.Sink s : bt.sinks) if (s.state == Bt.State.READY) all.add(Bt.hex(s.address));
+        if (bt == null) return all;
+        for (String address : paired) if (!speakers.contains(address)) all.add(address);
+        for (Bt.Sink s : bt.sinks) if (s.state == Bt.State.READY) all.add(Bt.hex(s.address));
         return all;
     }
 
