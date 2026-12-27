@@ -346,14 +346,15 @@ public final class Session extends Service {
 
     private void ready() {
         BluetoothAdapter radio = radio(this);
-        speakers = radio.isEnabled() ? Phone.paired(radio) : "";
+        String paired = radio.isEnabled() ? Phone.paired(radio) : "";
+        speakers = Bt.choose(paired);
         if (speakers.isEmpty()) {
             cancel();
             say("Pair your speakers in the Bluetooth settings first.");
             return;
         }
         Boolean awake = Phone.awake(radio, true);
-        Log.add("Several speakers: " + speakers.split("\n").length + " paired, awake: " + awake);
+        Log.add("Several speakers: " + paired.split("\n").length + " paired, uses " + speakers.split("\n").length + ", awake: " + awake);
         if (awake == null) {
             unable();
         } else if (!awake) {
@@ -378,9 +379,13 @@ public final class Session extends Service {
      */
     private void greet() {
         BluetoothAdapter radio = radio(this);
-        Set<String> played = kept("played"), known = kept("plain");
+        Set<String> played = kept("played"), known = kept("needs");
         List<String> all = new ArrayList<>();
-        for (String line : speakers.split("\n")) all.add(line.split(" ")[0]);
+        Set<String> bose = new HashSet<>();
+        for (String line : speakers.split("\n")) {
+            all.add(line.split(" ")[0]);
+            if (Bt.bose(line)) bose.add(line.split(" ")[0]);
+        }
         // Android comes back to the one it connected to last.
         all.sort(Comparator.comparing(known::contains));
         own = new Own(this, radio, all, all.size() * 6000 + 3000, true, this::ours, probe -> {
@@ -398,7 +403,7 @@ public final class Session extends Service {
                 for (String address : maybe) {
                     if (own != probe) return;
                     int likely = known.contains(address) ? 1 : 0;
-                    if (there.containsKey(address) && !played.contains(address) && Phone.plain(Own.device(radio, address))) likely += 2;
+                    if (there.containsKey(address) && !played.contains(address) && Phone.plain(Own.device(radio, address)) && !bose.contains(address)) likely += 2;
                     if (likely > 0) plain.put(address, likely);
                 }
                 main.post(() -> {
@@ -476,7 +481,8 @@ public final class Session extends Service {
             s.picky = address.equals(solo);
             s.absent = own != null && Boolean.FALSE.equals(own.answers.get(address));
             s.problem = s.picky ? Phone.PICKY : s.absent ? Phone.ABSENT : null;
-            s.trusted = played.contains(address);
+            // Bose ones always get a full try before Android has to help.
+            s.trusted = played.contains(address) || Bt.bose(address + " - " + s.name);
         }
         bt.pressed = this::pressed;
         if (back == null) {
@@ -511,14 +517,14 @@ public final class Session extends Service {
         outputs();
     }
 
-    /** The speakers that turned out to need Android's own music service ("plain"), or that Unison did play to ("played"). */
+    /** The speakers that turned out to need Android's own music service ("needs"), or that Unison did play to ("played"). */
     private Set<String> kept(String what) {
         return new HashSet<>(getSharedPreferences("unison", MODE_PRIVATE).getStringSet(what, Collections.emptySet()));
     }
 
     /** Remembers what was learnt about the speakers, and goes on once it is clear which of them are there. */
     private void learn() {
-        Set<String> plain = kept("plain"), played = kept("played");
+        Set<String> plain = kept("needs"), played = kept("played");
         Bt.Sink one = null;
         for (Bt.Sink s : bt.sinks) {
             String address = Bt.hex(s.address);
@@ -529,8 +535,8 @@ public final class Session extends Service {
             // Rather the one that is known to be there.
             if (s.picky && (one == null || address.equals(solo))) one = s;
         }
-        if (!plain.equals(kept("plain")) || !played.equals(kept("played"))) {
-            getSharedPreferences("unison", MODE_PRIVATE).edit().putStringSet("plain", plain).putStringSet("played", played).apply();
+        if (!plain.equals(kept("needs")) || !played.equals(kept("played"))) {
+            getSharedPreferences("unison", MODE_PRIVATE).edit().putStringSet("needs", plain).putStringSet("played", played).apply();
         }
         if (one == null || bt.deaf || offered || busy()) return;
         boolean any = false, other = false;

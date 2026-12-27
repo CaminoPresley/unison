@@ -21,6 +21,7 @@ public final class Tests {
         linking();
         sbc();
         counts();
+        bose();
         bluetooth();
         awake();
         firmware();
@@ -51,6 +52,13 @@ public final class Tests {
         check(Log.lines(now + 599_000).size() == 4 && Log.lines(now + 700_000).isEmpty(), "the log forgets after ten minutes");
         for (int i = 0; i < 7000; i++) Log.add("again");
         check(Log.lines().size() == 6000, "the log stays small");
+    }
+
+    static void bose() {
+        String flex = "aabbccddeeff - Bose Flex SoundLink\n", named = "4c875d000001 - Kitchen\n", jbl = "aabbccddee00 - JBL Clip 3\n", none = "aabbccddee01 - null\n";
+        check(Bt.choose(jbl + flex + none + named).equals(flex + named), "two by Bose play alone");
+        check(Bt.choose(jbl + flex).equals(jbl + flex), "one by Bose plays with the others");
+        check(Bt.choose("").isEmpty(), "nothing paired");
     }
 
     static void frames() throws Exception {
