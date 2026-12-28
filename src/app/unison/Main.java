@@ -472,7 +472,7 @@ public final class Main extends Activity {
             if (s.failed) button(c, "Try again", true, v -> s.join());
             if (s.bt == null) {
                 text(c, "Play to all speakers paired with this phone. Android's own Bluetooth goes off meanwhile, so watches, "
-                        + "earbuds and calls disconnect from it.", 14, R.color.dim, false);
+                        + "earbuds and calls disconnect from it. If two or more are by Bose, only those play.", 14, R.color.dim, false);
                 if (s.greeting) text(c, s.found().isEmpty() ? "Looking for your speakers…" : "Looking for your speakers… Found " + s.found() + ".", 14, R.color.text, true);
                 else if (!s.joining) button(c, "Use my paired speakers", true, v -> several());
                 worn(c);

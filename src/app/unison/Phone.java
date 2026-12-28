@@ -88,7 +88,7 @@ final class Phone extends Bt {
         for (BluetoothDevice d : radio.getBondedDevices()) {
             // 110b is what every device that plays music calls that service.
             if (!Arrays.toString(d.getUuids()).contains("0000110b-")) continue;
-            b.append(d.getAddress().replace(":", "").toLowerCase(Locale.ROOT)).append(" - ").append(d.getName()).append('\n');
+            b.append(d.getAddress().replace(":", "").toLowerCase(Locale.ROOT)).append(" - ").append(String.valueOf(d.getName()).replace('\n', ' ')).append('\n');
         }
         return b.toString();
     }
@@ -125,7 +125,7 @@ final class Phone extends Bt {
         // Without a link Android has to make one first, and does not stay silent then.
         if (took > 300) took = ping(d, 2500);
         Log.add(d.getName() + " refuses after " + Math.round(took));
-        return took < 0;
+        return took < FAST;
     }
 
     private static BluetoothSocket socket(BluetoothDevice d, int psm) {
@@ -135,10 +135,10 @@ final class Phone extends Bt {
     /** How long a speaker takes to refuse a channel that no speaker has, or -1 if nothing comes back in time. */
     private static double ping(BluetoothDevice d, int limit) {
         BluetoothSocket b = socket(d, 0x1001);
-        if (b == null) return 0;
-        double start = Ws.now();
+        if (b == null) return -1;
         double[] took = {-1};
         Thread t = Server.thread("ping", () -> {
+            double start = Ws.now();
             try {
                 b.connect();
             } catch (IOException | RuntimeException e) {

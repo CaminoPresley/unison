@@ -47,6 +47,10 @@ public final class Session extends Service {
     boolean blocked;
     private static final int BATCH = 24;
     private boolean finding;
+    /** Until when the phone's own speaker stays quiet, because Android is only changing speakers, and whether it is its turn after that. */
+    private double calm;
+    private boolean owed;
+    private final Runnable turn = this::outputs;
     private double findAt, findWait;
     /** Whether Bluetooth went off for Unison, so that the start screen can offer to turn it on again. */
     static boolean dark;
@@ -64,16 +68,24 @@ public final class Session extends Service {
     /** That speaker, and the same while Bluetooth is not on yet. */
     private String solo, next;
     volatile Own own;
+    /** Brings back the speakers that Android was connected to before, or null. It outlasts the session too. */
+    private static Own home;
     /** Why it did not start, for the user, or null. */
     String hint;
     /** The paired speakers, noted before Bluetooth goes off and they can no longer be listed. */
     private String speakers;
+    /** The addresses of all paired ones, also those that Unison leaves alone. */
+    private final Set<String> paired = new HashSet<>();
+    /** Those of which it is not clear that they know more than the plain mode, until they play. */
+    private final Set<String> silent = new HashSet<>();
     /** Whether it is not certain that only Android can play to {@link #solo}. */
     private boolean guess;
     /** Whether to press play once a speaker is there, because the music app was playing. */
     private boolean resume;
     /** What {@link #replay} is about to do, or null. It outlasts this session. */
     private Runnable replays;
+    /** Until when it waits for a speaker that is back to show up as an output. */
+    private double grace;
     /** Whether Android keeps the radio awake for Unison, and no {@link Phone} is there yet to end that. */
     private boolean held;
     /** How many still have to let go of the radio, and whether to start when they have. */
@@ -334,6 +346,7 @@ public final class Session extends Service {
         boolean music = resume || hearing() || replays != null;
         main.removeCallbacks(replays);
         replays = null;
+        resume = false;
         if (bt instanceof Phone) normal();
         else cancel();
         resume = music;
@@ -346,14 +359,18 @@ public final class Session extends Service {
 
     private void ready() {
         BluetoothAdapter radio = radio(this);
-        speakers = radio.isEnabled() ? Phone.paired(radio) : "";
+        String every = radio.isEnabled() ? Phone.paired(radio) : "";
+        speakers = Bt.choose(every);
         if (speakers.isEmpty()) {
             cancel();
             say("Pair your speakers in the Bluetooth settings first.");
             return;
         }
         Boolean awake = Phone.awake(radio, true);
-        Log.add("Several speakers: " + speakers.split("\n").length + " paired, awake: " + awake);
+        paired.clear();
+        silent.clear();
+        for (String line : every.split("\n")) paired.add(line.split(" ")[0]);
+        Log.add("Several speakers: " + paired.size() + " paired, uses " + speakers.split("\n").length + ", awake: " + awake);
         if (awake == null) {
             unable();
         } else if (!awake) {
@@ -378,12 +395,18 @@ public final class Session extends Service {
      */
     private void greet() {
         BluetoothAdapter radio = radio(this);
-        Set<String> played = kept("played"), known = kept("plain");
+        Set<String> played = kept("played"), known = kept("needs");
         List<String> all = new ArrayList<>();
-        for (String line : speakers.split("\n")) all.add(line.split(" ")[0]);
+        Set<String> bose = new HashSet<>();
+        for (String line : speakers.split("\n")) {
+            all.add(line.split(" ")[0]);
+            if (Bt.bose(line)) bose.add(line.split(" ")[0]);
+        }
+        Set<String> before = home == null ? Collections.emptySet() : home.stop();
+        home = null;
         // Android comes back to the one it connected to last.
         all.sort(Comparator.comparing(known::contains));
-        own = new Own(this, radio, all, all.size() * 6000 + 3000, true, this::ours, probe -> {
+        own = new Own(this, radio, all, paired, all.size() * 6000 + 3000, true, this::ours, probe -> {
             Map<String, Boolean> there = probe.answers;
             List<String> maybe = new ArrayList<>(all);
             maybe.removeIf(address -> Boolean.FALSE.equals(there.get(address)));
@@ -395,10 +418,21 @@ public final class Session extends Service {
             }
             Server.thread("kinds", () -> {
                 Map<String, Integer> plain = new HashMap<>();
+                Set<String> mute = new HashSet<>();
                 for (String address : maybe) {
                     if (own != probe) return;
                     int likely = known.contains(address) ? 1 : 0;
-                    if (there.containsKey(address) && !played.contains(address) && Phone.plain(Own.device(radio, address))) likely += 2;
+                    if (!played.contains(address)) {
+                        if (!there.containsKey(address)) {
+                            mute.add(address);
+                        } else if (Phone.plain(Own.device(radio, address))) {
+                            mute.add(address);
+                            // A Bose gets a short try all the same, unless one failed before.
+                            if (likely > 0 || !bose.contains(address)) likely += 2;
+                        } else if (bose.contains(address)) {
+                            likely = 0; // Whatever went wrong before
+                        }
+                    }
                     if (likely > 0) plain.put(address, likely);
                 }
                 main.post(() -> {
@@ -408,6 +442,7 @@ public final class Session extends Service {
                         return;
                     }
                     if (!plain.isEmpty()) solo = Collections.max(plain.keySet(), Comparator.comparing(plain::get));
+                    silent.addAll(mute);
                     guess = solo != null && plain.get(solo) < 3;
                     // The one that Android played to last is also the one it comes back to by itself, so leave the others.
                     for (String address : maybe) if (solo != null && !address.equals(solo)) probe.leave(address);
@@ -416,6 +451,8 @@ public final class Session extends Service {
                 });
             });
         });
+        own.had.addAll(before);
+        own.cut |= !before.isEmpty();
     }
 
     /** The speakers that answered so far, for the user, or nothing. */
@@ -428,12 +465,24 @@ public final class Session extends Service {
     /** Forgets whatever was about to happen. */
     void cancel() {
         boolean looked = greeting && own != null;
-        if (looked) own.restore();
-        boolean paused = looked && resume && own.cut, alone = looked && own.alone();
+        boolean later = looked && own.restore(k -> {
+            k.close();
+            if (home != k) return;
+            home = null;
+            grace = Ws.now() + 5000;
+            if (k.answers.containsValue(true)) return;
+            // The music was on a speaker that is gone, so do not start it on another.
+            main.removeCallbacks(replays);
+            replays = null;
+        });
+        if (looked) calm = Ws.now() + 3000;
+        // Without a search, one that was given up before may still be bringing its speaker back.
+        boolean paused = resume && (looked ? own.cut : home != null), alone = looked && own.alone();
         greeting = mixing = offered = joining = failed = again = resume = guess = false;
         asking = 0;
         solo = next = hint = null;
-        if (own != null) own.close();
+        if (later) home = own;
+        else if (own != null) own.close();
         own = null;
         if (held) Phone.awake(radio(this), false);
         held = false;
@@ -476,7 +525,8 @@ public final class Session extends Service {
             s.picky = address.equals(solo);
             s.absent = own != null && Boolean.FALSE.equals(own.answers.get(address));
             s.problem = s.picky ? Phone.PICKY : s.absent ? Phone.ABSENT : null;
-            s.trusted = played.contains(address);
+            // A Bose that said it knows more than the plain mode gets a full try before Android has to help.
+            s.trusted = played.contains(address) || Bt.bose(address + " - " + s.name) && !silent.contains(address);
         }
         bt.pressed = this::pressed;
         if (back == null) {
@@ -511,26 +561,36 @@ public final class Session extends Service {
         outputs();
     }
 
-    /** The speakers that turned out to need Android's own music service ("plain"), or that Unison did play to ("played"). */
+    /** The speakers that turned out to need Android's own music service ("needs"), or that Unison did play to ("played"). */
     private Set<String> kept(String what) {
         return new HashSet<>(getSharedPreferences("unison", MODE_PRIVATE).getStringSet(what, Collections.emptySet()));
     }
 
     /** Remembers what was learnt about the speakers, and goes on once it is clear which of them are there. */
     private void learn() {
-        Set<String> plain = kept("plain"), played = kept("played");
+        Set<String> plain = kept("needs"), played = kept("played");
         Bt.Sink one = null;
+        int playing = 0;
+        for (Bt.Sink s : bt.sinks) if (s.state == Bt.State.READY) playing++;
         for (Bt.Sink s : bt.sinks) {
             String address = Bt.hex(s.address);
+            boolean unknown = silent.contains(address) || Bt.bose(address + " - " + s.name) && !played.contains(address);
+            if (s.state == Bt.State.OFF && s.problem != null && !s.absent && !s.picky && unknown && playing < Bt.MAX) {
+                // It failed in another way, but Android may still manage. If it was not trusted, that was only a short try.
+                s.hasty = !s.trusted;
+                s.picky = s.trusted = true;
+                s.problem = Phone.PICKY;
+            }
             if (s.picky && !s.hasty && !(guess && address.equals(solo))) plain.add(address);
             if (s.picky) played.remove(address);
+            if (s.state == Bt.State.READY) silent.remove(address);
             if (s.state == Bt.State.READY) plain.remove(address);
             if (s.state == Bt.State.READY) played.add(address);
             // Rather the one that is known to be there.
             if (s.picky && (one == null || address.equals(solo))) one = s;
         }
-        if (!plain.equals(kept("plain")) || !played.equals(kept("played"))) {
-            getSharedPreferences("unison", MODE_PRIVATE).edit().putStringSet("plain", plain).putStringSet("played", played).apply();
+        if (!plain.equals(kept("needs")) || !played.equals(kept("played"))) {
+            getSharedPreferences("unison", MODE_PRIVATE).edit().putStringSet("needs", plain).putStringSet("played", played).apply();
         }
         if (one == null || bt.deaf || offered || busy()) return;
         boolean any = false, other = false;
@@ -620,27 +680,36 @@ public final class Session extends Service {
         joining = true;
         failed = false;
         if (own != null) own.close();
+        String one = solo;
         // Calling a speaker that is off holds up the music of the others.
-        own = new Own(this, radio(this), Collections.singleton(solo), bt == null ? 45000 : 30000, false, this::ours, keeper -> {
+        own = new Own(this, radio(this), Collections.singleton(solo), paired, bt == null ? 45000 : 30000, false, this::ours, keeper -> {
             boolean ok = keeper.answers.containsValue(true);
-            if (bt == null) keeper.close();
             joining = false;
             failed = !ok;
             Log.add("Android's speaker: " + ok);
+            if (ok && silent.contains(one)) {
+                // Next time there is no need to try without Android first.
+                Set<String> needs = kept("needs");
+                if (needs.add(one)) getSharedPreferences("unison", MODE_PRIVATE).edit().putStringSet("needs", needs).apply();
+            }
             changed();
             // Music apps may pause when Bluetooth goes off or comes on.
             main.postDelayed(() -> {
                 if (own != keeper) return;
-                if (resume && !hearing() && plays()) play();
+                boolean there = bt != null || keeper.state(one) == BluetoothProfile.STATE_CONNECTED;
+                if (resume && !hearing() && there && plays()) play();
                 resume = false;
+                if (bt == null) keeper.close();
             }, 3000);
         });
         changed();
     }
 
-    /** The speakers that Unison plays to, so that Android has to stay away from them. */
+    /** The speakers that Unison plays to or leaves alone, so that Android has to stay away from them. */
     private List<String> ours() {
         List<String> all = new ArrayList<>();
+        if (greeting) return all; // They may have to come back
+        for (String address : paired) if (!speakers.contains(address)) all.add(address);
         if (bt != null) for (Bt.Sink s : bt.sinks) if (s.state == Bt.State.READY) all.add(Bt.hex(s.address));
         return all;
     }
@@ -670,6 +739,11 @@ public final class Session extends Service {
     private void replay(boolean anywhere) {
         Bt b = bt;
         replays = () -> {
+            // Another speaker may be back sooner, but the music was not there.
+            if (home != null || Ws.now() < grace && !plays()) {
+                main.postDelayed(replays, 1000);
+                return;
+            }
             replays = null;
             if ((now == this || now == null) && bt == b && !hearing() && (anywhere || plays())) play();
         };
@@ -946,7 +1020,17 @@ public final class Session extends Service {
         boolean any = false;
         for (Local l : locals.values()) any |= l.on;
         // Fall back when a speaker disconnects, but respect all outputs being switched off by hand.
-        if (!any && lost && locals.containsKey(best)) locals.get(best).on = true;
+        lost |= owed;
+        owed = false;
+        if (!any && lost && locals.containsKey(best)) {
+            if (rank == 0 && (greeting || Ws.now() < calm)) {
+                owed = true;
+                main.removeCallbacks(turn);
+                main.postDelayed(turn, 1000);
+            } else {
+                locals.get(best).on = true;
+            }
+        }
         List<Player> active = new ArrayList<>();
         for (Local l : locals.values()) {
             // One that could not be started again goes on in silence.

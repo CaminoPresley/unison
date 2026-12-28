@@ -10,20 +10,26 @@ import java.util.function.*;
 final class Own implements BluetoothProfile.ServiceListener, Runnable {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final BluetoothAdapter radio;
-    private final Consumer<Own> then;
+    private Consumer<Own> then;
     /** The speakers it is still about. Android only looks for the first, because some phones allow just one at a time. */
     private final List<String> left;
+    /** Every paired one, because Android may let go of others for these. */
     private final Collection<String> all;
     /** When it was asked for that one last, and how often. */
     private double asked;
     private int times;
     /** Since when Android has been trying to connect to it, or 0. */
     private double since;
+    /** When to look again at the earliest. */
+    private double wait;
+    /** Whether this only brings back what was connected before. */
+    private boolean returning;
     /** Whether each is connected or there, without those that Android would not ask. */
     final Map<String, Boolean> answers = new HashMap<>();
-    private final boolean once;
+    private boolean once;
     /** The speakers that Android was connected to at the start, those it was asked for, and those it had at any time. */
-    private final Set<String> had = new HashSet<>(), tried = new HashSet<>(), were = new HashSet<>();
+    final Set<String> had = new HashSet<>();
+    private final Set<String> tried = new HashSet<>(), were = new HashSet<>();
     /** Whether Android let go of any since, which makes music apps pause. */
     boolean cut;
     private double end;
@@ -43,22 +49,23 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
     /** Whether there was a radio link to the first one since it was asked for. */
     private boolean seen;
     /** Those that Android has to keep away from, because Unison plays to them itself. */
-    private final Supplier<List<String>> others;
+    private Supplier<List<String>> others;
     /** Whether this phone does not let apps ask for that, so that it has to be done by hand. */
     boolean refused;
 
     /**
+     * @param all  every paired speaker
      * @param once whether to find out who is there, so that not answering is an answer too, instead of trying until
      *             the time is up
      * @param then runs once the {@link #answers} are there, and has to close this when it is no longer needed
      */
-    Own(Context c, BluetoothAdapter radio, Collection<String> speakers, int limit, boolean once, Supplier<List<String>> others, Consumer<Own> then) {
+    Own(Context c, BluetoothAdapter radio, Collection<String> speakers, Collection<String> all, int limit, boolean once, Supplier<List<String>> others, Consumer<Own> then) {
         this.radio = radio;
         this.then = then;
         this.once = once;
         this.others = others;
-        all = speakers;
-        left = new ArrayList<>(all);
+        this.all = all;
+        left = new ArrayList<>(speakers);
         end = Ws.now() + limit;
         if (!radio.getProfileProxy(c.getApplicationContext(), this, BluetoothProfile.A2DP)) refuse();
         if (radio.getProfileProxy(c.getApplicationContext(), this, BluetoothProfile.HEADSET)) hold = Ws.now() + 3000;
@@ -82,7 +89,8 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
             return;
         }
         music = last = p;
-        if (once && tried.isEmpty()) for (String address : left) if (state(address) == BluetoothProfile.STATE_CONNECTED) had.add(address);
+        // Unless it goes on from a search that was given up just now, whose speakers may still be connected.
+        if (once && tried.isEmpty() && had.isEmpty()) for (String address : all) if (state(address) == BluetoothProfile.STATE_CONNECTED) had.add(address);
         were.addAll(had);
         keep();
     }
@@ -95,6 +103,7 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
 
     private void refuse() {
         refused = true;
+        if (returning) return;
         // There is no point in waiting before the others play, but someone may do it by hand after that.
         end = once ? 0 : Ws.now() + 180000;
     }
@@ -104,9 +113,9 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
         keep();
         if (music != null && radio.isEnabled()) for (String address : were) cut |= state(address) == BluetoothProfile.STATE_DISCONNECTED;
         if (!done) {
-            if (music != null && !left.isEmpty() && (calls != null || Ws.now() > hold)) look(left.get(0));
-            // Whoever is connected already is there, even if this phone does not let apps connect anyone.
-            if (once && refused) for (String address : new ArrayList<>(left)) if (state(address) == BluetoothProfile.STATE_CONNECTED) settle(address, true);
+            if (music != null && !left.isEmpty() && Ws.now() > wait && (calls != null || Ws.now() > hold)) look(left.get(0));
+            // Whoever is connected already is there, even if this phone does not let apps connect anyone, or another is missing.
+            if (once && refused || returning && Ws.now() > wait) for (String address : new ArrayList<>(left)) if (state(address) == BluetoothProfile.STATE_CONNECTED) settle(address, true);
             if (left.isEmpty() || Ws.now() > end) {
                 // Those that Android was not asked for by now may well be there.
                 if (asked > 0 && !refused) settle(left.get(0), once && (seen || Ws.now() - asked < 4000) ? null : false);
@@ -168,7 +177,7 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
             Object answer = refused ? null : ask("connect", device);
             if (answer == null && !refused) refuse();
             if (once && Boolean.FALSE.equals(answer)) settle(address, null);
-        } else if (!once && !refused && since > 0 && now - since > 10000) {
+        } else if (!once && !refused && since > 0 && now - since > (returning ? 6000 : 10000)) {
             // Android can lose a request while it is busy with another speaker, and would wait 30 seconds for nothing.
             since = 0;
             ask("disconnect", device);
@@ -196,16 +205,43 @@ final class Own implements BluetoothProfile.ServiceListener, Runnable {
         Log.add("Asks Android to end hands-free with " + device.getName() + ": " + answer);
     }
 
-    /** Has Android connect to the same speakers again as at the start, and to no other. */
-    void restore() {
-        if (!radio.isEnabled() || music == null) return;
+    /**
+     * Has Android connect to the same speakers again as at the start, and to no other.
+     *
+     * @param then runs once they are back or time is up, and has to close this
+     * @return whether that takes a while. If not, {@code then} never runs.
+     */
+    boolean restore(Consumer<Own> then) {
+        if (!radio.isEnabled() || music == null) return false;
         // It may be just about to connect to one, or to let go of another. That does not show yet, so ask in any case.
         for (String address : tried) {
             if (had.contains(address)) continue;
             cut |= !had.isEmpty() || state(address) != BluetoothProfile.STATE_DISCONNECTED;
             leave(address);
         }
-        if (cut) for (String address : had) ask("connect", device(radio, address));
+        if (!cut || had.isEmpty()) return false;
+        for (String address : had) ask("connect", device(radio, address));
+        if (refused) return false;
+        // Android can lose that while it still lets go of the others, so stay until they are there.
+        this.then = then;
+        others = Collections::emptyList;
+        once = done = false;
+        answers.clear();
+        left.clear();
+        left.addAll(had);
+        asked = Ws.now();
+        wait = asked + 2000; // Before that it may only be about to let go
+        since = 0;
+        returning = true;
+        end = asked + 40000;
+        return true;
+    }
+
+    /** Has Android give up those that are not back yet, so that a request that got lost is not in the way later. */
+    Set<String> stop() {
+        for (String address : had) if (state(address) == BluetoothProfile.STATE_CONNECTING) leave(address);
+        close();
+        return had;
     }
 
     /** Whether the music came from the phone itself at the start. */

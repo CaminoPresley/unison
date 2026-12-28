@@ -23,7 +23,9 @@ tap **Use my paired speakers** and allow what Android asks. Up to 4 speakers pla
 meanwhile, so watches, earbuds and calls disconnect from it. Unison offers to turn it back on when you stop; if you
 stop from the notification, open Unison or the Bluetooth settings to do so.
 
-Some speakers, such as the JBL Clip 3, only work with Android's own Bluetooth. Unison notices, asks to turn Bluetooth back
+**Bose:** with two or more Bose speakers or headphones paired, Unison plays only to those and leaves other brands alone.
+
+Some other speakers, such as the JBL Clip 3, only work with Android's own Bluetooth. Unison notices, asks to turn Bluetooth back
 on, and lets one of them join the others by itself. Afterwards it asks to restart Bluetooth once. If you skip that and
 other speakers no longer connect, turn Bluetooth off and on.
 

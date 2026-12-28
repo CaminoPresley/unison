@@ -1310,6 +1310,29 @@ class Bt {
         return new String(b, from, end - from, java.nio.charset.StandardCharsets.UTF_8).replaceAll("\\p{Cntrl}", " ").trim();
     }
 
+    /** How the addresses of everything by Bose begin, for those that got another name. */
+    private static final String BOSE = "000c8a 0452c7 08df1f 2811a5 2c41a1 48221d 4c875d 60abd2 68f21f 782b64 acbf71 bc87fa c87b23 e458bc";
+
+    /** Whether a line for the constructor is about something by Bose. */
+    static boolean bose(String line) {
+        return BOSE.contains(line.substring(0, 6)) || line.split(" ", 3)[2].toLowerCase(Locale.ROOT).contains("bose");
+    }
+
+    /**
+     * Which of the paired speakers to play to. With at least two by Bose, only those. The one tried so far plays without
+     * Android's help, so the radio stays free of calls to others, and Android's Bluetooth need not come back for one.
+     */
+    static String choose(String speakers) {
+        StringBuilder all = new StringBuilder();
+        int n = 0;
+        for (String line : speakers.split("\n")) {
+            if (line.isEmpty() || !bose(line)) continue;
+            all.append(line).append('\n');
+            n++;
+        }
+        return n > 1 ? all.toString() : speakers;
+    }
+
     static String hex(byte[] b) {
         StringBuilder s = new StringBuilder();
         for (byte v : b) s.append(Character.forDigit(v >> 4 & 15, 16)).append(Character.forDigit(v & 15, 16));
