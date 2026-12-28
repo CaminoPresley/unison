@@ -191,7 +191,7 @@ setInterval(() => {
   ping()
 }, 250)
 // On Android the app is better: it plays with the screen off. Without it, this downloads it.
-if (/Android/.test(ua)) $('app').hidden = false, $('app').href = `intent://${location.host}/${location.hash.slice(1)}#Intent;scheme=unison;package=io.github.wardcode.unison;S.browser_fallback_url=${encodeURIComponent('https://github.com/Wardcode-frame/unison/releases/latest/download/unison.apk')};end`
+if (/Android/.test(ua)) $('app').hidden = false, $('app').href = `intent://${location.host}/${location.hash.slice(1)}#Intent;scheme=unison;package=io.github.wardcode.unison;S.browser_fallback_url=${encodeURIComponent('https://github.com/CaminoPresley/unison/releases/latest/download/unison.apk')};end`
 $('btn').onclick = () => !on ? start() : paused ? ctx.resume() : stop('Stopped.')
 $('vol').oninput = () => { volume(); send('v ' + $('vol').value) }
 onhashchange = () => location.reload()
