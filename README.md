@@ -4,12 +4,12 @@ Play one phone's music on several speakers at once, in sync, each with its own v
 
 ## Install
 
-**1. Download:** open [unison.apk](https://github.com/Wardcode-frame/unison/releases/latest/download/unison.apk) on your phone.
+**1. Download:** open [unison.apk](https://github.com/CaminoPresley/unison/releases/latest/download/unison.apk) on your phone.
 
 **2. Termux:**
 
 ```sh
-termux-open-url https://github.com/Wardcode-frame/unison/releases/latest/download/unison.apk
+termux-open-url https://github.com/CaminoPresley/unison/releases/latest/download/unison.apk
 ```
 
 Then open the file and tap **Install**. Android warns about any app from outside the Play Store, so allow it when asked.
@@ -38,7 +38,7 @@ Android it lets the screen turn off.
 ## Good to know
 
 - **A speaker stays silent or does not connect?** Open **Logs** in Unison and download or copy them for an
-  [issue](https://github.com/Wardcode-frame/unison/issues). They cover the last 10 minutes and hold your phone's model,
+  [issue](https://github.com/CaminoPresley/unison/issues). They cover the last 10 minutes and hold your phone's model,
   the speakers' names and what they answered.
 - **Not every speaker allows this.** Unison tells you when one refuses. It may still play through a USB
   Bluetooth adapter (about $10) in the phone, with a Realtek RTL8761B chip, such as the TP-Link UB500. Plug it in, tap
